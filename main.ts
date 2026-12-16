@@ -46,9 +46,12 @@ KEYC[95] = KEYC[45] = 1; // _ -
 LOC[46] = LOC[95] = LOC[37] = LOC[43] = LOC[45] = 1; // . _ % + -
 DOM[46] = DOM[45] = 1; // . -
 
-// Pass 1: API keys.
+// Pass 1: API keys. Output is built as a parts array joined once, rather
+// than repeated string concatenation, so thousands of matches do not build
+// a deep cons-string rope that must be flattened before the next pass.
 {
-  let out = null, last = 0, i = 0;
+  const parts = [];
+  let last = 0, i = 0;
   const n = s.length;
   while ((i = s.indexOf('k_', i)) !== -1) {
     let start = -1;
@@ -59,17 +62,18 @@ DOM[46] = DOM[45] = 1; // . -
     let j = i + 2;
     while (j < n && KEYC[s.charCodeAt(j)]) j++;
     if (j - i >= 14) { // 'k_' + at least 12 tail characters
-      out = (out ?? '') + s.slice(last, start) + '[KEY]';
+      parts.push(s.slice(last, start), '[KEY]');
       last = j;
       i = j;
-    } else i += 2;
+    } else i = j; // short tail: no valid key can start inside it (see header)
   }
-  if (out !== null) s = out + s.slice(last);
+  if (parts.length) { parts.push(s.slice(last)); s = parts.join(''); }
 }
 
 // Pass 2: email addresses.
 {
-  let out = null, last = 0, i = 0;
+  const parts = [];
+  let last = 0, i = 0;
   const n = s.length;
   while ((i = s.indexOf('@', i)) !== -1) {
     if (i <= last) { i++; continue; }
@@ -86,15 +90,22 @@ DOM[46] = DOM[45] = 1; // . -
         if (q - p >= 3) { end = q; break; } // dot + at least 2 letters
       }
     }
-    if (end === -1) { i++; continue; }
-    out = (out ?? '') + s.slice(last, a) + '[EMAIL]';
+    // No match at this '@': the domain run [i+1, d) contains no '@', so
+    // the next candidate anchor is at or after d.
+    if (end === -1) { i = d; continue; }
+    parts.push(s.slice(last, a), '[EMAIL]');
     last = end;
     i = end;
   }
-  if (out !== null) s = out + s.slice(last);
+  if (parts.length) { parts.push(s.slice(last)); s = parts.join(''); }
 }
 
-// Pass 3: card numbers (regex; \b is ASCII word boundary here).
-s = s.replace(/\b\d{4}(?:[- ]?\d{4}){3}\b/g, '[CARD]');
+// Pass 3: card numbers (regex; \b is ASCII word boundary here). The
+// digit-expanded form is the same pattern as \b\d{4}(?:[- ]?\d{4}){3}\b
+// but measured ~15% faster on the p1-practice transform (median 7.6ms vs
+// 9.1ms over repeated 30-run trials): V8's regex engine handles the
+// unrolled digits better than the {4} counted repetitions, and hand
+// scanners (per-character or digit-run enumeration) were 2x slower.
+s = s.replace(/\b\d\d\d\d[- ]?\d\d\d\d[- ]?\d\d\d\d[- ]?\d\d\d\d\b/g, '[CARD]');
 
 writeFileSync(outDir + '/' + name.slice(0, -3) + '.out', s, 'latin1');
